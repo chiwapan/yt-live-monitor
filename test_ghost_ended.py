@@ -9,18 +9,23 @@ import sys
 import json
 import tempfile
 import importlib.util
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SRC = os.path.join(HERE, "yt-live-daily.py")
 
-# ห้าม key จริงรั่วเข้าเด็ดขาด
-for k in ("YOUTUBE_API_KEY", "YOUTUBE_API_KEYS", "YT_LIVE_PRODUCTION"):
-    os.environ.pop(k, None)
-os.environ["YT_DEMO_MODE"] = "1"  # บังคับ offline (แม้ไม่มี key)
-
-spec = importlib.util.spec_from_file_location("yt_live_m", SRC)
-m = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(m)
+# Configure isolated outputs before import; never inherit production settings.
+_test_tmp = tempfile.TemporaryDirectory()
+d = _test_tmp.name
+sf = os.path.join(d, "state.json")
+with mock.patch.dict(os.environ, {
+    "YT_DEMO_MODE": "1",
+    "STATE_FILE": sf,
+    "LIVE_JSONL": os.path.join(d, "live.jsonl"),
+}, clear=True):
+    spec = importlib.util.spec_from_file_location("yt_live_m", SRC)
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
 # ทดสอบ offline แท้ — แทรก response ล่วงหน้า
 assert m.DEMO_MODE, "ต้องเป็น demo mode (ไม่แตะ network)"
 
@@ -84,15 +89,15 @@ state = {"streams": {
 }}
 
 # save state แบบปลอมลง tmp
-d = tempfile.mkdtemp()
-sf = os.path.join(d, "state.json")
-json.dump(state, open(sf, "w"))
-m.STATE_FILE = sf
+with open(sf, "w") as file:
+    json.dump(state, file)
 
 vids = [{"video_id": "GHOST_ENDED", "title": "x", "channel_id": "", "channel_name": "c"},
         {"video_id": "REAL_LIVE", "title": "y", "channel_id": "", "channel_name": "c"}]
 
-live, confirmed, api_ok = m.check_if_live(vids)
+with mock.patch("urllib.request.urlopen", side_effect=AssertionError("network forbidden")), \
+     mock.patch("subprocess.run", side_effect=AssertionError("helper forbidden")):
+    live, confirmed, api_ok = m.check_if_live(vids)
 live_ids = {s["video_id"] for s in live}
 
 assert "GHOST_ENDED" not in live_ids, f"Ghost จบแล้ว ยังติด live! {live_ids}"
@@ -103,4 +108,5 @@ print("✓ ทุกเคสผ่าน")
 
 # คืน yt_api เดิม
 m.yt_api = _orig_yt_api
+_test_tmp.cleanup()
 print("\nALL PASS ✅")

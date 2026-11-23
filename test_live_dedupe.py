@@ -9,16 +9,23 @@ import os
 import sys
 import tempfile
 from datetime import datetime
+from unittest import mock
 
-SRC = "/opt/data/projects/yt-live-monitor/yt-live-daily.py"
-tmp = tempfile.mkdtemp()
+SRC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "yt-live-daily.py")
+_test_tmp = tempfile.TemporaryDirectory()
+tmp = _test_tmp.name
 jsonl = os.path.join(tmp, "live_data.jsonl")
 
 spec = importlib.util.spec_from_file_location("yld", SRC)
 m = importlib.util.module_from_spec(spec)
 sys.modules["yld"] = m
-spec.loader.exec_module(m)
-m.JSONL_FILE = jsonl
+# Isolate paths and mode before import rather than changing globals afterward.
+with mock.patch.dict(os.environ, {
+    "YT_DEMO_MODE": "1",
+    "STATE_FILE": os.path.join(tmp, "state.json"),
+    "LIVE_JSONL": jsonl,
+}, clear=True):
+    spec.loader.exec_module(m)
 
 now = datetime(2026, 9, 13, 13, 30, 0)
 s1 = {"video_id": "AAA", "title": "live A", "concurrent_viewers": 100, "channel_name": "ch1", "url": "u1"}
@@ -39,4 +46,5 @@ print("ผลทดสอบ:", "PASS" if ok else "FAIL", "(คาด 3 แถ�
 m.append_local_jsonl([s1], datetime(2026, 9, 13, 13, 35, 0))
 rows2 = [json.loads(l) for l in open(jsonl) if l.strip()]
 print("หลัง ts ใหม่:", len(rows2), "แถว ->", "PASS" if len(rows2) == 4 else "FAIL")
+_test_tmp.cleanup()
 sys.exit(0 if (ok and len(rows2) == 4) else 1)

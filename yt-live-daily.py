@@ -27,6 +27,7 @@ import urllib.parse
 import urllib.error
 import xml.etree.ElementTree as ET
 import subprocess
+import tempfile
 from datetime import datetime, timezone, timedelta
 
 # ─── Config (all from env) ───
@@ -39,26 +40,21 @@ if not API_KEYS and API_KEY:
     API_KEYS = [API_KEY]
 API_KEYS = list(dict.fromkeys(API_KEYS))  # dedupe รักษาลำดับ
 
-# ⚠️ SAFETY — ป้องกัน dev/test เผา quota ของโปรดักชัน (อุบัติเหตุ 2026-08-07)
-# รันเป็น "production collector" แท้ต้องผ่าน container entrypoint (run_collector.py)
-# ซึ่ง set YT_LIVE_PRODUCTION=1. ถ้ารันจาก host เพื่องาน dev/test โดยไม่ได้ตั้งใจ
-# (เช่น `python3 yt-live-daily.py` ตรงๆ) → บล็อก ไม่ยอมใช้ key จริงใน .env
-# ต้องการรัน live ด้วย key จริงนอก container จริงๆ → YT_LIVE_PRODUCTION=1 python3 ...
+# A direct invocation must never silently turn live data into demo data.
+# Production runs are launched by run_collector.py with YT_LIVE_PRODUCTION=1.
 _IS_DEV_RUN = os.environ.get("YT_LIVE_PRODUCTION", "") != "1"
-# DEMO/TEST MODE — module global (document the decision, independent of env ที่ถูก mutate)
-# บังคับเปิดเมื่อ dev โดน guard; เปิดเองได้ผ่าน YT_DEMO_MODE=1 (offline test)
 DEMO_MODE = os.environ.get("YT_DEMO_MODE") == "1"
-if _IS_DEV_RUN and API_KEYS and not os.environ.get("YT_LIVE_DEV_KEYS"):
-    _probe_dev = os.environ.get("STATE_FILE", "")
-    if not _probe_dev or "projects/yt-live-monitor" in _probe_dev:
-        # ดูเหมือนจะรันจาก repo ของโปรดักชัน ไม่ใช่ config ทดสอบ
-        # ห้ามใช้ key จริง — บอกให้ใช้อันทดสอบ mock แทน
-        API_KEYS = ["YT_LIVE_TEST_KEY_ONLY"]  # key ปลอมชัดเจน ห้ามใช้จริง
-        DEMO_MODE = True
-        print("🚧 SAFETY: รัน dev/test (ไม่ผ่าน container) — ห้ามใช้ key จริง")
-        print("   ใช้ key ปลอม + mock ไปก่อน ถ้าอยากรัน live จริงนอก container:")
-        print("   YT_LIVE_PRODUCTION=1 python3 yt-live-daily.py  (ระวัง quota)")
-SHEET_ID = os.environ.get("YT_SHEET_ID", "")
+if DEMO_MODE and not _IS_DEV_RUN:
+    raise SystemExit("Refusing conflicting production and demo modes")
+if _IS_DEV_RUN and API_KEYS and not DEMO_MODE and not os.environ.get("YT_LIVE_DEV_KEYS"):
+    raise SystemExit(
+        "Collector not started: intentional production requires YT_LIVE_PRODUCTION=1; "
+        "offline tests require YT_DEMO_MODE=1 and isolated STATE_FILE/LIVE_JSONL")
+if DEMO_MODE:
+    # Never retain real credentials in demo state or pass them to a helper.
+    API_KEY = "YT_LIVE_TEST_KEY_ONLY"
+    API_KEYS = [API_KEY]
+SHEET_ID = "" if _IS_DEV_RUN or DEMO_MODE else os.environ.get("YT_SHEET_ID", "")
 GAPI_SCRIPT = os.environ.get("GAPI_SCRIPT",
     "/opt/data/skills/productivity/google-workspace/scripts/google_api.py")
 
@@ -103,6 +99,54 @@ CHANNELS = [
 ICT = timezone(timedelta(hours=7))
 STATE_FILE = os.environ.get("STATE_FILE",
     os.path.join(os.path.dirname(os.path.abspath(__file__)), "yt-live-daily-state.json"))
+JSONL_FILE = os.environ.get("LIVE_JSONL",
+    "/opt/data/projects/yt-live-monitor/live_data.jsonl")
+_ISOLATED_PATHS_CONFIGURED = bool(os.environ.get("STATE_FILE") and os.environ.get("LIVE_JSONL"))
+
+
+def _assert_storage_safe():
+    """Demo/dev I/O must stay in one explicitly configured temporary directory.
+
+    Check before every read/write as well as import: a test may reassign globals
+    after loading the module. Resolve symlinks and reject hard-link aliases of
+    known production bind mounts without opening their contents.
+    """
+    if not DEMO_MODE and not _IS_DEV_RUN:
+        return
+    if not _ISOLATED_PATHS_CONFIGURED:
+        raise RuntimeError("Demo/dev requires explicit isolated STATE_FILE and LIVE_JSONL")
+    paths = [os.path.realpath(os.path.abspath(p))
+             for p in (STATE_FILE, JSONL_FILE, KEY_HEALTH_FILE)]
+    parent = os.path.dirname(paths[0])
+    temp_root = os.path.realpath(tempfile.gettempdir())
+    if (parent == temp_root or os.path.commonpath((parent, temp_root)) != temp_root
+            or any(os.path.dirname(p) != parent for p in paths)
+            or len(set(paths)) != len(paths) or not os.path.isdir(parent)):
+        raise RuntimeError("Demo/dev outputs must share one dedicated temporary directory")
+    source_dir = os.path.dirname(os.path.realpath(__file__))
+    production_dirs = (
+        "/opt/data/projects/yt-live-monitor",
+        "/opt/data/projects/thairath/yt-live-monitor",
+        "/docker/hermes-agent-r6gh/data/projects/yt-live-monitor",
+        "/docker/hermes-agent-r6gh/data/projects/thairath/yt-live-monitor",
+        "/data",
+    )
+    protected = [os.path.join(source_dir, name) for name in
+                 ("yt-live-daily-state.json", "live_data.jsonl", "yt-key-health.json")]
+    for directory in production_dirs:
+        root = os.path.realpath(directory)
+        if any(os.path.commonpath((p, root)) == root for p in paths):
+            raise RuntimeError("Demo/dev cannot use production storage")
+        protected.extend(os.path.join(root, name) for name in
+                         ("yt-live-daily-state.json", "live_data.jsonl", "yt-key-health.json"))
+    for path in paths:
+        for target in protected:
+            try:
+                if os.path.samefile(path, target):
+                    raise RuntimeError("Demo/dev cannot alias production storage")
+            except FileNotFoundError:
+                pass
+
 
 # ─── Two-tier polling (เพิ่ม 2026-10-12) ───
 # HOT tier = สตรีมที่ last_viewers >= HOT_THRESHOLD → collector loop เรียก hot_tick() ทุก 1 นาที
@@ -139,7 +183,10 @@ def floor_5min(dt):
 #   - 429 / rateLimit    → dead 120 วินาที (ชั่วคราว)
 #   - นับ units ที่ใช้ต่อ key ต่อวัน → ใช้ตัดสินว่าเหลือ budget พอทำ search (100 units) ไหม
 KEY_HEALTH_FILE = os.environ.get("KEY_HEALTH_FILE",
-    os.path.join(os.path.dirname(os.path.abspath(__file__)), "yt-key-health.json"))
+    os.path.join(os.path.dirname(os.path.abspath(STATE_FILE)) if _IS_DEV_RUN or DEMO_MODE
+                 else os.path.dirname(os.path.abspath(__file__)), "yt-key-health.json"))
+# Fail before any production state can be read or modified.
+_assert_storage_safe()
 DAILY_QUOTA_PER_KEY = int(os.environ.get("DAILY_QUOTA_PER_KEY", "10000"))
 # กัน budget ไว้ให้ videos.list (งานหลัก) เสมอ — ห้าม search กินจนหมด
 POLL_RESERVE_UNITS = int(os.environ.get("POLL_RESERVE_UNITS", "1500"))
@@ -159,6 +206,7 @@ def _quota_day():
 
 def _load_health():
     """โหลด key health จาก STATE_FILE (bind mount → persist ข้าม container restart)."""
+    _assert_storage_safe()
     global _HEALTH_CACHE
     if _HEALTH_CACHE is not None:
         return _HEALTH_CACHE
@@ -570,6 +618,7 @@ def check_if_live(video_ids_list):
 # ─── State Management (peak tracking) ───
 
 def load_state():
+    _assert_storage_safe()
     try:
         with open(STATE_FILE) as f:
             return json.load(f)
@@ -583,6 +632,7 @@ def save_state(state):
     เขียนทับ in-place (ไม่ใช้ tmp+rename) เพราะ STATE_FILE เป็น Docker
     bind-mount ไฟล์เดี่ยว — os.replace() จะพังด้วย EBUSY
     """
+    _assert_storage_safe()
     if _HEALTH_CACHE is not None:
         state["_key_health"] = _HEALTH_CACHE
     with open(STATE_FILE, "w") as f:
@@ -733,7 +783,7 @@ def sheets_append(tab_name, rows):
     """Append rows to a Google Sheets tab via GAPI script."""
     if not rows:
         return
-    if not SHEET_ID:
+    if DEMO_MODE or _IS_DEV_RUN or not SHEET_ID:
         return  # Sheets ไม่ใช้แล้ว — JSONL เป็น database หลัก
 
     values_json = json.dumps(rows)
@@ -754,7 +804,7 @@ def sheets_append(tab_name, rows):
 
 def sheets_update(tab_name, range_str, values):
     """Update specific cells in Google Sheets."""
-    if not SHEET_ID:
+    if DEMO_MODE or _IS_DEV_RUN or not SHEET_ID:
         return  # Sheets ไม่ใช้แล้ว — JSONL เป็น database หลัก
     values_json = json.dumps(values)
     cmd = [sys.executable, GAPI_SCRIPT, "sheets", "update",
@@ -771,7 +821,7 @@ def sheets_update(tab_name, range_str, values):
 
 def sheets_sort_by_start_time(tab_name, time_col_index=5):
     """Sort tab by Start_Time column (parse datetime, not string sort)."""
-    if not SHEET_ID:
+    if DEMO_MODE or _IS_DEV_RUN or not SHEET_ID:
         return  # Sheets ไม่ใช้แล้ว — JSONL เป็น database หลัก
     range_str = f"{tab_name}!A:H"
     cmd = [sys.executable, GAPI_SCRIPT, "sheets", "get", SHEET_ID, range_str]
@@ -817,7 +867,7 @@ def sheets_sort_by_start_time(tab_name, time_col_index=5):
 
 def setup_sheet_tabs():
     """Ensure tabs exist with headers."""
-    if not SHEET_ID:
+    if DEMO_MODE or _IS_DEV_RUN or not SHEET_ID:
         return  # Sheets ไม่ใช้แล้ว — JSONL เป็น database หลัก
     sheets_update("Raw", "A1:F1",
                   [["Timestamp", "Video_ID", "Title", "Concurrent_Viewers", "Channel", "URL"]])
@@ -830,9 +880,6 @@ def setup_sheet_tabs():
 
 
 # ─── Local JSONL store (for dashboard) ───
-JSONL_FILE = os.environ.get("LIVE_JSONL",
-    "/opt/data/projects/yt-live-monitor/live_data.jsonl")
-
 def append_local_jsonl(live_streams, now):
     """Append live samples to local JSONL — dashboard reads this directly.
 
@@ -844,6 +891,7 @@ def append_local_jsonl(live_streams, now):
     แล้วเขียนทั้งคู่) — 13/9 เจอแถวซ้ำ 20,440 แถว (17% ของไฟล์) จึงใส่
     fcntl.flock ครอบ scan+write ให้เป็น atomic + key รวม channel
     """
+    _assert_storage_safe()
     import fcntl
 
     ts = now.strftime("%Y-%m-%d %H:%M:%S")
