@@ -18,6 +18,10 @@ import json
 from datetime import datetime, timezone, timedelta
 
 from flask import Flask, jsonify, request, redirect, send_from_directory
+try:
+    from .mtime_cache import MtimeCache
+except ImportError:
+    from mtime_cache import MtimeCache
 
 app = Flask(__name__, static_folder='.')
 app.config['SEND_FILE_MAX_AGE_DEFAULT'] = 0  # no cache
@@ -49,6 +53,7 @@ VIEWS_LIVE_JSONL = os.environ.get(
 # --- Cache for /api/live-data (2026-08-31) ---
 # keyed by mtime of live_data.jsonl — invalidate เมื่อไฟล์ append ใหม่ (cronทุก 5นาที)
 _live_data_cache: dict = {"mtime": 0, "data": None}
+_slot_compare_cache = MtimeCache()
 
 
 @app.route("/api/ping")
@@ -124,9 +129,8 @@ def clean_video_title(title):
     return t or title
 
 
-@app.route("/api/slot-compare")
-def api_slot_compare():
-    """Peak viewers per program per day — วันต่อวัน สำหรับเทียบข่าวแต่ละช่วงเวลา"""
+def _build_slot_compare_payload():
+    """Build Peak viewers per program per day from the source JSONL."""
     def parse_ts(ts):
         if not ts:
             return None
@@ -182,7 +186,7 @@ def api_slot_compare():
         # rows are all 0 → peak==0. Drop them so premieres never show in slot comparison.
         streams = {k: s for k, s in streams.items() if s["peak"] > 0}
     except FileNotFoundError:
-        return jsonify({"slots": [], "last_ts": ""})
+        return {"slots": [], "last_ts": ""}
 
     result = []
     for slot in SLOTS:
@@ -257,7 +261,17 @@ def api_slot_compare():
             })
         result.append({"name": slot["name"], "programs": progs})
 
-    return jsonify({"slots": result})
+    return {"slots": result}
+
+
+@app.route("/api/slot-compare")
+def api_slot_compare():
+    """Return comparison data cached until live_data.jsonl changes."""
+    try:
+        payload = _slot_compare_cache.get(LIVE_JSONL, _build_slot_compare_payload)
+    except OSError:
+        return jsonify({"slots": [], "last_ts": ""})
+    return jsonify(payload)
 
 
 @app.route("/api/live-data")
