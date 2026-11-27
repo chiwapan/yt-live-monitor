@@ -300,6 +300,7 @@ td.peakcell { font-family:'Space Grotesk',sans-serif; font-weight:700; font-size
 </div>
 
 <script src="/static/i18n.js"></script>
+<script src="/static/time-align.js"></script>
 <script>
 const I18N = window.LiveMonitorI18n;
 function t(key, values){ return I18N.t(key, values); }
@@ -845,9 +846,10 @@ async function renderDayCompare(slot, si){
     canvas.parentElement.innerHTML = `<div class="empty">${t('noProgramDataToday')}</div>`;
     return;
   }
+  const alignedDatasets = window.LiveMonitorTimeAlign.alignDatasets(datasets);
   charts.push(new Chart(canvas,{
     type:'line',
-    data:{datasets},
+    data:{datasets:alignedDatasets},
     options:{
       responsive:true, maintainAspectRatio:false,
       parsing:false, interaction:{mode:'index',intersect:false},
