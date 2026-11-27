@@ -304,6 +304,7 @@ td.peakcell { font-family:'Space Grotesk',sans-serif; font-weight:700; font-size
 <script>
 const I18N = window.LiveMonitorI18n;
 function t(key, values){ return I18N.t(key, values); }
+function channelLabel(name){ return I18N.channelLabel(name); }
 function updateStaticUi(){
   const lang = I18N.getLanguage();
   document.documentElement.lang = lang;
@@ -340,8 +341,10 @@ const CH_COLORS = {
 function chColor(ch){ 
   return CH_COLORS[ch] || '#64748b'; 
 }
-function progLabel(p){ 
-  return p.name;
+function progLabel(p){
+  const name = p.name || '';
+  const channel = p.channel || '';
+  return channel && name.startsWith(channel) ? channelLabel(channel) + name.slice(channel.length) : name;
 }
 let DATA = null;
 let SLOTCMP = null;        // /api/slot-compare data (compare view)
@@ -395,10 +398,10 @@ function renderTabs(){
     h += `<option value="" ${isCh?'':'selected'} disabled>${t('selectChannel')}</option>`;
     for(const ch of chs){
       const n = DATA.channels[ch].streams.length;
-      h += `<option value="${ch}" ${VIEW===ch?'selected':''}>${ch} (${n})</option>`;
+      h += `<option value="${ch}" ${VIEW===ch?'selected':''}>${channelLabel(ch)} (${n})</option>`;
     }
     h += `</select>`;
-    if(isCh) h += `<button class="active">${VIEW}</button>`;
+    if(isCh) h += `<button class="active">${channelLabel(VIEW)}</button>`;
   }
   el.innerHTML = h;
 }
@@ -449,7 +452,7 @@ function renderOverview(){
   // 1) Hero: Σ concurrent ตอนนี้ + Peak วันนี้
   let h = `<div class="strip">
     <div class="stat red"><div class="lbl">${t('concurrentNowAll')}</div><div class="val num">${fmt(totalNow)}</div><div class="sub">${t('liveStreamsCount',{count:liveStreams.length,channels:new Set(liveStreams.map(s=>s.ch)).size})}</div></div>
-    <div class="stat blue"><div class="lbl">${t('peakToday',{date:dateLbl})}</div><div class="val num">${topStream?fmt(topStream.peak):'-'}</div><div class="sub">${topStream?shortTitle(topStream.title,42)+' · '+topCh:'-'}</div></div>
+    <div class="stat blue"><div class="lbl">${t('peakToday',{date:dateLbl})}</div><div class="val num">${topStream?fmt(topStream.peak):'-'}</div><div class="sub">${topStream?shortTitle(topStream.title,42)+' · '+channelLabel(topCh):'-'}</div></div>
   </div>`;
 
   // 2) Concurrent ตอนนี้ — รายการ live (ชื่อรายการ + ช่อง + ผู้ชมตอนนี้ + peak)
@@ -466,7 +469,7 @@ function renderOverview(){
     const cur = s.points[s.points.length-1].viewers||0;
     h += `<tr>
       <td class="t-title" data-label="${t('tableProgramLive')}"><a class="tlink" href="${s.url}" target="_blank">${s.title}</a></td>
-      <td data-label="${t('channel')}"><span style="display:inline-flex;align-items:center;gap:6px;"><span style="width:8px;height:8px;border-radius:50%;background:${chColor(s.ch)};display:inline-block;"></span>${s.ch}</span></td>
+      <td data-label="${t('channel')}"><span style="display:inline-flex;align-items:center;gap:6px;"><span style="width:8px;height:8px;border-radius:50%;background:${chColor(s.ch)};display:inline-block;"></span>${channelLabel(s.ch)}</span></td>
       <td class="peakcell" data-label="${t('currentViewers')}" style="color:var(--red)">${fmt(cur)}</td>
       <td class="peakcell" data-label="${t('peak')}" style="color:${chColor(s.ch)}">${fmt(s.peak)}</td>
     </tr>`;
@@ -485,7 +488,7 @@ function renderOverview(){
     const info = DATA.channels[ch];
     const liveN = info.streams.filter(s=>s.is_live).length;
     h += `<div class="chmenu-item" style="--chcolor:${chColor(ch)}" onclick="go('${ch.replace(/'/g,"\\'")}')">
-      <span class="cn">${ch}</span>
+      <span class="cn">${channelLabel(ch)}</span>
       ${liveN?`<span class="chip live num">${liveN} LIVE</span>`:`<span class="chip off">${t('offAir')}</span>`}
       <span class="cpk num">${fmt(info.peak)}</span>
       <span class="go">→</span>
@@ -511,7 +514,7 @@ function drawComboChart(chs){
   const tsAll = Object.keys(byTs).sort((a,b)=>toICT(a)-toICT(b));
   const labels = tsAll.map(ts=>toICT(ts));
   const datasets = chs.map(ch=>({
-    label: ch,
+    label: channelLabel(ch),
     data: tsAll.map(ts=>({x:toICT(ts), y:byTs[ts][ch]||0})),
     borderColor: chColor(ch),
     backgroundColor: chColor(ch)+'18',
@@ -549,7 +552,7 @@ function renderChannel(ch){
 
   let h = `<a href="#" class="backlink" onclick="go('overview');return false;">${t('backOverview')}</a>`;
   h += `<div class="strip">
-    <div class="stat" style="border-top:4px solid ${color}"><div class="lbl">${ch}</div><div class="val num" style="color:${color}">${fmt(info.peak)}</div><div class="sub">${t('peakViewers')}</div></div>
+    <div class="stat" style="border-top:4px solid ${color}"><div class="lbl">${channelLabel(ch)}</div><div class="val num" style="color:${color}">${fmt(info.peak)}</div><div class="sub">${t('peakViewers')}</div></div>
     <div class="stat red"><div class="lbl">${t('liveNow')}</div><div class="val num">${liveN}</div><div class="sub">${liveN?t('onAir'):t('noLive')}</div></div>
     <div class="stat"><div class="lbl">${t('currentViewers')}</div><div class="val num">${info.current?fmt(info.current):'-'}</div><div class="sub">${t('concurrentViewers')}</div></div>
     <div class="stat"><div class="lbl">${t('streamCount')}</div><div class="val num">${info.streams.length}</div><div class="sub">${t('dateLabel',{date:DATE||t('allDates')})}</div></div>
@@ -558,7 +561,7 @@ function renderChannel(ch){
   // Full-day chart — no legend (table + mini charts below cover it)
   h += `<div class="panel">
     <div class="panel-head">
-      <h2><span style="width:10px;height:10px;border-radius:50%;background:${color};display:inline-block;"></span> ${t('fullDayConcurrent',{channel:ch})}</h2>
+      <h2><span style="width:10px;height:10px;border-radius:50%;background:${color};display:inline-block;"></span> ${t('fullDayConcurrent',{channel:channelLabel(ch)})}</h2>
       <span class="hint">${t('lineLegend')}</span>
     </div>
     <div class="chartbox fullpage"><canvas id="dayChart"></canvas></div>
@@ -761,7 +764,7 @@ async function renderCompare(){
     <div class="tablepanel compare-table" style="overflow-x:auto">
     <table><thead><tr><th>${t('date')}</th>`;
   slot.programs.forEach(p=>{
-    h += `<th class="program-head" style="text-align:right"><span style="display:inline-flex;align-items:center;gap:6px;"><span style="width:8px;height:8px;border-radius:50%;background:${chColor(p.channel)};display:inline-block"></span>${p.name}</span></th>`;
+    h += `<th class="program-head" style="text-align:right"><span style="display:inline-flex;align-items:center;gap:6px;"><span style="width:8px;height:8px;border-radius:50%;background:${chColor(p.channel)};display:inline-block"></span>${progLabel(p)}</span></th>`;
   });
   h += `</tr></thead><tbody>`;
   dates.forEach(date=>{
@@ -770,9 +773,9 @@ async function renderCompare(){
       const e = p.days[date];
       const prev = p.days[prevDateOf(descDates,date)];
       if(!e){
-        h += `<td class="num" data-label="${p.name}" style="text-align:right;color:var(--muted)">—</td>`;
+        h += `<td class="num" data-label="${progLabel(p)}" style="text-align:right;color:var(--muted)">—</td>`;
       }else{
-        h += `<td class="num" data-label="${p.name}" style="text-align:right">
+        h += `<td class="num" data-label="${progLabel(p)}" style="text-align:right">
           <span class="peakcell">${fmt(e.peak)}</span>
           <span class="delta" style="font-size:11.5px;margin-left:6px">${diffHtml(e.peak, prev?prev.peak:null)}</span>
           <div class="airtime" style="font-size:11px;color:var(--muted)">${e.start}–${e.end}</div>

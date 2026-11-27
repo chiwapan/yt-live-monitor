@@ -66,6 +66,44 @@
     },
   };
 
+  const EN_CHANNEL_HANDLES = {
+    'ThaiRath News': '@thairathnews',
+    'ThaiRath Variety': '@thairathvariety',
+    'ข่าวช่อง8': '@thaich8news',
+    'Amarin TV': '@amarintvhd',
+    'โหนกระแส': '@honekrasaeofficial',
+    'เรื่องเล่าเช้านี้': '@morningnewstv3',
+    'ครอบครัวข่าว3': '@krobkruakao3',
+    'สรยุทธ กรรมกรข่าว': '@sorrayuth9115',
+    'ข่าวเวิร์คพอยท์ 23': '@workpointnews23',
+    'Dailynews Online': '@dailynewsonlineofficial',
+    'Ch7HD': '@ch7hd',
+    'Ch7HDNews': '@ch7hdnews',
+    'TERO ENTERTAINMENT': '@tero_entertainment',
+    'Phutta Talk': '@phuttatalk',
+    'sondhitalk': '@sondhitalk',
+    'Thai PBS': '@thaipbs',
+    'THE STANDARD': '@thestandardnews',
+    'ช่อง8 Thai Ch8': '@thaich8',
+    'PPTV HD 36': '@pptvhd36',
+    'terodigital': '@tero_digital',
+    'ข่าวช่องวัน': '@onenews31',
+    'TODAY': '@todayth',
+    'matichon tv': '@matichontv',
+    'TOP NEWS LIVE': '@topnewslive77',
+    'Thairath Sport': '@thairathsport',
+    'News1': '@news1vdo',
+    'Jomquan': '@jomquan',
+    'แนวหน้าออนไลน์': '@naewnaonline',
+    'suthichai live': '@suthichailive',
+    'NationTV Live': '@nationtv22live',
+    'TNN': '@tnn.online',
+    'SiroteTalk': '@sirotetalk',
+    'อาร์ท เอกรัฐ': '@อารทเอกรฐ',
+    'ThaiPBSNews': '@thaipbsnews',
+    'Ejan : อีจัน': '@ejan',
+  };
+
   const storage = root.localStorage || { getItem: function () { return null; }, setItem: function () {} };
   const storedLanguage = storage.getItem('yt-live-monitor-language');
   let language = storedLanguage === 'en' ? 'en' : 'th';
@@ -75,6 +113,10 @@
     return template.replace(/\{(\w+)\}/g, function (_, name) {
       return values && values[name] !== undefined ? String(values[name]) : '';
     });
+  }
+
+  function channelLabel(name) {
+    return language === 'en' ? (EN_CHANNEL_HANDLES[name] || name) : name;
   }
 
   function setLanguage(next) {
@@ -87,6 +129,7 @@
 
   const api = {
     t: t,
+    channelLabel: channelLabel,
     getLanguage: function () { return language; },
     setLanguage: setLanguage,
     toggleLanguage: function () { return setLanguage(language === 'th' ? 'en' : 'th'); },
