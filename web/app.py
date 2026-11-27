@@ -17,12 +17,21 @@ import re
 import json
 from datetime import datetime, timezone, timedelta
 
-from flask import Flask, jsonify, request, redirect
+from flask import Flask, jsonify, request, redirect, send_from_directory
 
 app = Flask(__name__, static_folder='.')
 app.config['SEND_FILE_MAX_AGE_DEFAULT'] = 0  # no cache
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+@app.route("/assets/<path:filename>")
+def dashboard_asset(filename):
+    if filename not in {"i18n.js", "time-align.js"}:
+        return "Not found", 404
+    return send_from_directory(HERE, filename, mimetype="application/javascript")
+
+
 LIVE_JSONL = os.environ.get(
     "LIVE_JSONL",
     os.path.join(HERE, "..", "live_data.jsonl"),
